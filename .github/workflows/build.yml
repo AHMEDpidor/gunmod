@@ -25,7 +25,6 @@ jobs:
 
       - name: Build with Gradle
         run: |
-          ./gradlew wrapper
           ./gradlew build
 
       - name: Upload built JAR
