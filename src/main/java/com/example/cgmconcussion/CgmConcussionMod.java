@@ -1,6 +1,5 @@
 package com.example.cgmconcussion;
 
-import com.mrcrayfish.guns.event.GunFireEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.SoundCategory;
@@ -27,17 +26,13 @@ public class CgmConcussionMod {
         }
     }
 
-    @SubscribeEvent
-    public void onGunFire(GunFireEvent.Post event) {
-        if (FMLEnvironment.dist != Dist.CLIENT) return;
-        if (!(event.getEntity() instanceof PlayerEntity)) return;
+    public static void triggerConcussion(PlayerEntity shooter, double maxDistance) {
+        if (FMLEnvironment.dist != Dist.CLIENT || shooter == null) return;
 
-        PlayerEntity shooter = (PlayerEntity) event.getEntity();
         PlayerEntity localPlayer = Minecraft.getInstance().player;
         if (localPlayer == null || localPlayer.level != shooter.level) return;
 
         double distance = localPlayer.distanceTo(shooter);
-        double maxDistance = 24.0;
         if (distance > maxDistance) return;
 
         double factor = 1.0 - MathHelper.clamp(distance / maxDistance, 0.0, 1.0);
@@ -95,4 +90,4 @@ public class CgmConcussionMod {
             }
         }
     }
-}
+                    }
