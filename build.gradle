@@ -34,9 +34,6 @@ minecraft {
 repositories {
     maven {
         url 'https://www.cursemaven.com'
-        content {
-            includeGroup 'curse.maven'
-        }
     }
 }
 
