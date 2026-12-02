@@ -25,7 +25,7 @@ jobs:
 
       - name: Build with Gradle
         run: |
-          ./gradlew wrapper --gradle-version 7.4.2 --distribution-type bin
+          ./gradlew wrapper
           ./gradlew build
 
       - name: Upload built JAR
