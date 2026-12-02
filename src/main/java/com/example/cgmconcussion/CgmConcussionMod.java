@@ -80,14 +80,14 @@ public class CgmConcussionMod {
         private void applyAttenuation(Minecraft mc, float attenuation) {
             float clamped = MathHelper.clamp(attenuation, 0.0f, 0.90f);
             float baseMaster = mc.options.getSoundSourceVolume(SoundCategory.MASTER);
-            mc.options.setSoundSourceVolume(SoundCategory.MASTER, baseMaster * (1.0f - clamped));
+            mc.options.setSoundLevel(SoundCategory.MASTER, baseMaster * (1.0f - clamped));
         }
 
         private void restoreVolume(Minecraft mc) {
             float current = mc.options.getSoundSourceVolume(SoundCategory.MASTER);
             if (current < 0.05f) {
-                mc.options.setSoundSourceVolume(SoundCategory.MASTER, 0.5f);
+                mc.options.setSoundLevel(SoundCategory.MASTER, 0.5f);
             }
         }
     }
-                    }
+}
