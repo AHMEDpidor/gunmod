@@ -20,40 +20,23 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.loading.FMLEnvironment;
 
 import javax.annotation.Nullable;
-import java.util.EnumMap;
 import java.util.Locale;
-import java.util.Map;
 
 @Mod("cgmconcussion")
 public class CgmConcussionMod {
     public static final String MOD_ID = "cgmconcussion";
 
-    private static final SoundCategory[] MUFFLED_CATEGORIES = {
-            SoundCategory.BLOCKS,
-            SoundCategory.AMBIENT,
-            SoundCategory.WEATHER,
-            SoundCategory.HOSTILE,
-            SoundCategory.NEUTRAL,
-            SoundCategory.PLAYERS,
-            SoundCategory.VOICE,
-            SoundCategory.MUSIC,
-            SoundCategory.RECORDS
-    };
+    private static final float GUNSHOT_VOLUME_MULTIPLIER = 1.5f;
+    private static final int RECOVERY_DURATION_TICKS = 50; // ~2.5 сек плавного відпускання
 
     private static int delayTicks = 0;
     private static int pendingPeakTicks = 0;
 
-    // Фаза 1: сильне оглушення ("пік")
     private static int peakTicksRemaining = 0;
-    // Фаза 2: плавний відхід ефекту "вати у вухах" (~2.5 сек = 50 тіків)
     private static int recoveryTicksRemaining = 0;
-    private static final int RECOVERY_DURATION_TICKS = 50;
 
-    // Поточна сила ефекту від 0.0 (норма) до 1.0 (максимальна вата у вухах)
+    // 0.0f = норма, 1.0f = максимальне оглушення ("пік")
     private static float currentMuffleIntensity = 0.0f;
-
-    private static boolean hasSavedVolumes = false;
-    private static final Map<SoundCategory, Float> savedVolumes = new EnumMap<>(SoundCategory.class);
 
     public CgmConcussionMod() {
         MinecraftForge.EVENT_BUS.register(this);
@@ -77,15 +60,14 @@ public class CgmConcussionMod {
                 : "";
         boolean isPistol = regName.contains("pistol") || regName.contains("revolver");
 
-        // Пік: 35 тіків (1.75 с) для пістолетів, 60 тіків (3 с) для іншого
-        int peakTicks = isPistol ? 35 : 60;
+        int peakTicks = isPistol ? 35 : 60; // ~1.75 с для пістолетів, 3 с для решти зброї
 
-        // Затримка 2 тіки після пострілу
+        // Затримка 2 тіки (в межах 1..3 тік)
         delayTicks = 2;
         pendingPeakTicks = Math.max(pendingPeakTicks, peakTicks);
     }
 
-    private static boolean isGunshotSound(ISound sound) {
+    private static boolean isGunshotSound(@Nullable ISound sound) {
         if (sound == null) return false;
         ResourceLocation loc = sound.getLocation();
         if (loc == null) return false;
@@ -110,15 +92,18 @@ public class CgmConcussionMod {
 
         @SubscribeEvent
         public void onPlaySound(PlaySoundEvent event) {
-            if (currentMuffleIntensity <= 0.01f) return;
-
             ISound original = event.getResultSound();
-            if (original == null || isGunshotSound(original)) {
-                return; // Постріли залишаємо чистими та гучними
+            if (original == null) return;
+
+            // Постріли завжди 150% гучності і без приглушення під час оглушення
+            if (isGunshotSound(original)) {
+                event.setResultSound(new BoostedGunSound(original, GUNSHOT_VOLUME_MULTIPLIER));
+                return;
             }
 
-            // Нові звуки під час контузії звучать глухо і низько (ефект "вати")
-            event.setResultSound(new MuffledSound(original, currentMuffleIntensity));
+            if (currentMuffleIntensity > 0.005f) {
+                event.setResultSound(new MuffledAmbientSound(original, currentMuffleIntensity));
+            }
         }
 
         @SubscribeEvent
@@ -127,14 +112,16 @@ public class CgmConcussionMod {
 
             Minecraft mc = Minecraft.getInstance();
             if (mc.level == null || mc.player == null) {
-                resetAll(mc);
+                resetAll();
                 return;
             }
 
             if (delayTicks > 0) {
                 delayTicks--;
                 if (delayTicks == 0 && pendingPeakTicks > 0) {
-                    startConcussion(mc, pendingPeakTicks);
+                    peakTicksRemaining = Math.max(peakTicksRemaining, pendingPeakTicks);
+                    recoveryTicksRemaining = RECOVERY_DURATION_TICKS;
+                    currentMuffleIntensity = 1.0f;
                     pendingPeakTicks = 0;
                 }
             }
@@ -142,157 +129,135 @@ public class CgmConcussionMod {
             if (peakTicksRemaining > 0) {
                 peakTicksRemaining--;
                 currentMuffleIntensity = 1.0f;
-                applyCategoryMuffle(mc, currentMuffleIntensity);
-
-                if (peakTicksRemaining == 0) {
-                    // Переходимо до фази плавного виходу з "вати"
-                    recoveryTicksRemaining = RECOVERY_DURATION_TICKS;
-                }
             } else if (recoveryTicksRemaining > 0) {
                 recoveryTicksRemaining--;
-                currentMuffleIntensity = (float) recoveryTicksRemaining / (float) RECOVERY_DURATION_TICKS;
-                applyCategoryMuffle(mc, currentMuffleIntensity);
-
+                // Плавна крива відпускання (ease-out квадратична)
+                float linear = (float) recoveryTicksRemaining / (float) RECOVERY_DURATION_TICKS;
+                currentMuffleIntensity = linear * linear;
                 if (recoveryTicksRemaining == 0) {
-                    stopConcussion(mc);
+                    currentMuffleIntensity = 0.0f;
                 }
-            } else if (hasSavedVolumes) {
-                stopConcussion(mc);
+            } else {
+                currentMuffleIntensity = 0.0f;
             }
         }
 
-        private void startConcussion(Minecraft mc, int durationTicks) {
-            saveBaseVolumesIfNeeded(mc);
-            peakTicksRemaining = Math.max(peakTicksRemaining, durationTicks);
-            recoveryTicksRemaining = RECOVERY_DURATION_TICKS;
-            currentMuffleIntensity = 1.0f;
-            applyCategoryMuffle(mc, currentMuffleIntensity);
-        }
-
-        private void stopConcussion(Minecraft mc) {
-            peakTicksRemaining = 0;
-            recoveryTicksRemaining = 0;
-            currentMuffleIntensity = 0.0f;
-            restoreBaseVolumes(mc);
-        }
-
-        private void saveBaseVolumesIfNeeded(Minecraft mc) {
-            if (hasSavedVolumes) return;
-            savedVolumes.clear();
-            for (SoundCategory category : MUFFLED_CATEGORIES) {
-                savedVolumes.put(category, mc.options.getSoundSourceVolume(category));
-            }
-            hasSavedVolumes = true;
-        }
-
-        private void applyCategoryMuffle(Minecraft mc, float intensity) {
-            saveBaseVolumesIfNeeded(mc);
-            // На піку (intensity = 1.0) залишаємо 12% гучності світу (не 0%, щоб чути крізь "вату")
-            // У міру спадання intensity гучність плавно повертається до 100%
-            float minVolumeFactor = 0.12f;
-            float factor = 1.0f - (intensity * (1.0f - minVolumeFactor));
-
-            for (SoundCategory category : MUFFLED_CATEGORIES) {
-                float base = savedVolumes.getOrDefault(category, 0.5f);
-                mc.options.setSoundCategoryVolume(category, MathHelper.clamp(base * factor, 0.0f, 1.0f));
-            }
-        }
-
-        private void restoreBaseVolumes(Minecraft mc) {
-            if (!hasSavedVolumes) return;
-            for (Map.Entry<SoundCategory, Float> entry : savedVolumes.entrySet()) {
-                mc.options.setSoundCategoryVolume(entry.getKey(), entry.getValue());
-            }
-            savedVolumes.clear();
-            hasSavedVolumes = false;
-        }
-
-        private void resetAll(Minecraft mc) {
+        private void resetAll() {
             delayTicks = 0;
             pendingPeakTicks = 0;
             peakTicksRemaining = 0;
             recoveryTicksRemaining = 0;
             currentMuffleIntensity = 0.0f;
-            restoreBaseVolumes(mc);
         }
     }
 
-    // Обгортка для звуків: ріже високі частоти через зниження pitch та додатково приглушує гучність
-    private static class MuffledSound implements ISound {
+    private static class BoostedGunSound implements ISound {
+        private final ISound delegate;
+        private final float multiplier;
+
+        public BoostedGunSound(ISound delegate, float multiplier) {
+            this.delegate = delegate;
+            this.multiplier = multiplier;
+        }
+
+        @Override
+        public float getVolume() {
+            return MathHelper.clamp(delegate.getVolume() * multiplier, 0.0f, 3.0f);
+        }
+
+        @Override
+        public ResourceLocation getLocation() { return delegate.getLocation(); }
+
+        @Nullable
+        @Override
+        public SoundEventAccessor resolve(SoundHandler handler) { return delegate.resolve(handler); }
+
+        @Override
+        public Sound getSound() { return delegate.getSound(); }
+
+        @Override
+        public SoundCategory getSource() { return delegate.getSource(); }
+
+        @Override
+        public boolean isLooping() { return delegate.isLooping(); }
+
+        @Override
+        public boolean isRelative() { return delegate.isRelative(); }
+
+        @Override
+        public int getDelay() { return delegate.getDelay(); }
+
+        @Override
+        public float getPitch() { return delegate.getPitch(); }
+
+        @Override
+        public double getX() { return delegate.getX(); }
+
+        @Override
+        public double getY() { return delegate.getY(); }
+
+        @Override
+        public double getZ() { return delegate.getZ(); }
+
+        @Override
+        public AttenuationType getAttenuation() { return delegate.getAttenuation(); }
+    }
+
+    private static class MuffledAmbientSound implements ISound {
         private final ISound delegate;
         private final float intensity;
 
-        public MuffledSound(ISound delegate, float intensity) {
+        public MuffledAmbientSound(ISound delegate, float intensity) {
             this.delegate = delegate;
             this.intensity = MathHelper.clamp(intensity, 0.0f, 1.0f);
         }
 
         @Override
-        public ResourceLocation getLocation() {
-            return delegate.getLocation();
-        }
-
-        @Nullable
-        @Override
-        public SoundEventAccessor resolve(SoundHandler handler) {
-            return delegate.resolve(handler);
-        }
-
-        @Override
-        public Sound getSound() {
-            return delegate.getSound();
-        }
-
-        @Override
-        public SoundCategory getSource() {
-            return delegate.getSource();
-        }
-
-        @Override
-        public boolean isLooping() {
-            return delegate.isLooping();
-        }
-
-        @Override
-        public boolean isRelative() {
-            return delegate.isRelative();
-        }
-
-        @Override
-        public int getDelay() {
-            return delegate.getDelay();
-        }
-
-        @Override
         public float getVolume() {
-            // Додатково приглушуємо нові звуки до 25% на піку
-            return delegate.getVolume() * (1.0f - intensity * 0.75f);
+            // На піку (intensity = 1.0) залишаємо лише 2% (0.02f) — оточення майже не чути
+            float minFactor = 0.02f;
+            float factor = minFactor + (1.0f - minFactor) * (1.0f - intensity);
+            return delegate.getVolume() * factor;
         }
 
         @Override
         public float getPitch() {
-            // Опускаємо висоту тону (до 0.65x на піку) — імітує зріз високих частот ("вату")
-            return delegate.getPitch() * (1.0f - intensity * 0.35f);
+            // Знижуємо тон до 0.62x на піку для глухого ефекту "вати"
+            return delegate.getPitch() * (1.0f - intensity * 0.38f);
         }
 
         @Override
-        public double getX() {
-            return delegate.getX();
-        }
+        public ResourceLocation getLocation() { return delegate.getLocation(); }
+
+        @Nullable
+        @Override
+        public SoundEventAccessor resolve(SoundHandler handler) { return delegate.resolve(handler); }
 
         @Override
-        public double getY() {
-            return delegate.getY();
-        }
+        public Sound getSound() { return delegate.getSound(); }
 
         @Override
-        public double getZ() {
-            return delegate.getZ();
-        }
+        public SoundCategory getSource() { return delegate.getSource(); }
 
         @Override
-        public AttenuationType getAttenuation() {
-            return delegate.getAttenuation();
-        }
+        public boolean isLooping() { return delegate.isLooping(); }
+
+        @Override
+        public boolean isRelative() { return delegate.isRelative(); }
+
+        @Override
+        public int getDelay() { return delegate.getDelay(); }
+
+        @Override
+        public double getX() { return delegate.getX(); }
+
+        @Override
+        public double getY() { return delegate.getY(); }
+
+        @Override
+        public double getZ() { return delegate.getZ(); }
+
+        @Override
+        public AttenuationType getAttenuation() { return delegate.getAttenuation(); }
     }
-    }
+}
