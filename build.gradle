@@ -32,15 +32,15 @@ minecraft {
 }
 
 repositories {
-    maven {
-        url 'https://www.cursemaven.com'
+    flatDir {
+        dirs '.'
     }
 }
 
 dependencies {
     minecraft 'net.minecraftforge:forge:1.16.5-36.2.42'
-    implementation fg.deobf("curse.maven:obfuscate-289380:3345170")
-    implementation fg.deobf("curse.maven:mrcrayfishs-gun-mod-289479:3608705")
+    implementation fg.deobf(files('obfuscate-0.6.3-1.16.5.jar'))
+    implementation fg.deobf(files('cgm-1.2.6-1.16.5.jar'))
 }
 
 jar {
