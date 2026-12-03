@@ -1,5 +1,6 @@
 package com.example.cgmconcussion;
 
+import com.mrcrayfish.guns.event.GunFireEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.util.SoundCategory;
@@ -51,6 +52,13 @@ public class CgmConcussionMod {
 
     public static class ClientHandler {
         @SubscribeEvent
+        public void onGunFirePost(GunFireEvent.Post event) {
+            if (event.getEntity() instanceof PlayerEntity) {
+                triggerConcussion((PlayerEntity) event.getEntity(), 40.0);
+            }
+        }
+
+        @SubscribeEvent
         public void onClientTick(TickEvent.ClientTickEvent event) {
             if (event.phase != TickEvent.Phase.END) return;
 
@@ -90,4 +98,4 @@ public class CgmConcussionMod {
             }
         }
     }
-}
+            }
