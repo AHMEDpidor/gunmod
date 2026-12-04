@@ -3,6 +3,7 @@ package com.example.cgmconcussion;
 import com.mrcrayfish.guns.event.GunFireEvent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.audio.ISound;
+import net.minecraft.client.audio.SimpleSound;
 import net.minecraft.client.audio.Sound;
 import net.minecraft.client.audio.SoundEventAccessor;
 import net.minecraft.client.audio.SoundHandler;
@@ -10,14 +11,20 @@ import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.SoundCategory;
+import net.minecraft.util.SoundEvent;
 import net.minecraft.util.math.MathHelper;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.sound.PlaySoundEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.RegistryObject;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.fml.loading.FMLEnvironment;
+import net.minecraftforge.registries.DeferredRegister;
+import net.minecraftforge.registries.ForgeRegistries;
 
 import javax.annotation.Nullable;
 import java.util.Locale;
@@ -25,6 +32,14 @@ import java.util.Locale;
 @Mod("cgmconcussion")
 public class CgmConcussionMod {
     public static final String MOD_ID = "cgmconcussion";
+
+    public static final DeferredRegister<SoundEvent> SOUND_EVENTS =
+            DeferredRegister.create(ForgeRegistries.SOUND_EVENTS, MOD_ID);
+
+    public static final RegistryObject<SoundEvent> TINNITUS_SOUND = SOUND_EVENTS.register(
+            "tinnitus",
+            () -> new SoundEvent(new ResourceLocation(MOD_ID, "tinnitus"))
+    );
 
     private static final float GUNSHOT_VOLUME_MULTIPLIER = 1.5f;
     private static final int RECOVERY_DURATION_TICKS = 50; // ~2.5 сек плавного відпускання
@@ -38,7 +53,13 @@ public class CgmConcussionMod {
     // 0.0f = норма, 1.0f = максимальне оглушення ("пік")
     private static float currentMuffleIntensity = 0.0f;
 
+    @Nullable
+    private static ISound activeTinnitusSound = null;
+
     public CgmConcussionMod() {
+        IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
+        SOUND_EVENTS.register(modEventBus);
+
         MinecraftForge.EVENT_BUS.register(this);
         if (FMLEnvironment.dist == Dist.CLIENT) {
             MinecraftForge.EVENT_BUS.register(new ClientHandler());
@@ -81,6 +102,29 @@ public class CgmConcussionMod {
         return false;
     }
 
+    private static boolean isTinnitusSound(@Nullable ISound sound) {
+        if (sound == null || sound.getLocation() == null) return false;
+        return MOD_ID.equals(sound.getLocation().getNamespace())
+                && "tinnitus".equals(sound.getLocation().getPath());
+    }
+
+    private static void playTinnitus(Minecraft mc) {
+        SoundHandler soundHandler = mc.getSoundManager();
+        if (activeTinnitusSound != null && soundHandler.isActive(activeTinnitusSound)) {
+            return;
+        }
+        ISound sound = SimpleSound.forMaster(TINNITUS_SOUND.get(), 1.0f);
+        activeTinnitusSound = sound;
+        soundHandler.play(sound);
+    }
+
+    private static void stopTinnitus(Minecraft mc) {
+        if (activeTinnitusSound != null) {
+            mc.getSoundManager().stop(activeTinnitusSound);
+            activeTinnitusSound = null;
+        }
+    }
+
     public static class ClientHandler {
         @SubscribeEvent
         public void onGunFirePost(GunFireEvent.Post event) {
@@ -94,6 +138,11 @@ public class CgmConcussionMod {
         public void onPlaySound(PlaySoundEvent event) {
             ISound original = event.getResultSound();
             if (original == null) return;
+
+            // Самий звук тинітусу не приглушуємо і не підсилюємо через загальний фільтр
+            if (isTinnitusSound(original)) {
+                return;
+            }
 
             // Постріли завжди 150% гучності і без приглушення під час оглушення
             if (isGunshotSound(original)) {
@@ -112,7 +161,7 @@ public class CgmConcussionMod {
 
             Minecraft mc = Minecraft.getInstance();
             if (mc.level == null || mc.player == null) {
-                resetAll();
+                resetAll(mc);
                 return;
             }
 
@@ -123,6 +172,7 @@ public class CgmConcussionMod {
                     recoveryTicksRemaining = RECOVERY_DURATION_TICKS;
                     currentMuffleIntensity = 1.0f;
                     pendingPeakTicks = 0;
+                    playTinnitus(mc);
                 }
             }
 
@@ -140,14 +190,19 @@ public class CgmConcussionMod {
             } else {
                 currentMuffleIntensity = 0.0f;
             }
+
+            if (activeTinnitusSound != null && !mc.getSoundManager().isActive(activeTinnitusSound)) {
+                activeTinnitusSound = null;
+            }
         }
 
-        private void resetAll() {
+        private void resetAll(Minecraft mc) {
             delayTicks = 0;
             pendingPeakTicks = 0;
             peakTicksRemaining = 0;
             recoveryTicksRemaining = 0;
             currentMuffleIntensity = 0.0f;
+            stopTinnitus(mc);
         }
     }
 
