@@ -315,4 +315,4 @@ public class CgmConcussionMod {
         @Override
         public AttenuationType getAttenuation() { return delegate.getAttenuation(); }
     }
-}
+                }
